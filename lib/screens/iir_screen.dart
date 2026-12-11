@@ -5,10 +5,13 @@ import 'package:provider/provider.dart';
 import '../config/app_config.dart';
 import '../config/app_theme.dart';
 import '../config/validators.dart';
+import '../core/storage/local_storage_service.dart';
 import '../models/iir_report.dart';
 import '../models/task.dart';
 import '../state/auth_provider.dart';
 import '../state/task_provider.dart';
+import '../widgets/animated_app_background.dart';
+import '../widgets/motion_widgets.dart';
 import '../widgets/status_badge.dart';
 import 'barcode_scanner_screen.dart';
 
@@ -30,10 +33,19 @@ class _IirScreenState extends State<IirScreen> {
   late TextEditingController _rejectedController;
   late TextEditingController _remarksController;
   bool _saving = false;
+  bool _savedLocallyVisible = false;
+  bool _submittedVisible = false;
+  bool _hasUnsavedChanges = false;
+  bool _draftHandledOnPop = false;
+  late final LocalStorageService _storage;
+  String? _userScope;
 
   @override
   void initState() {
     super.initState();
+    _storage = context.read<LocalStorageService>();
+    _userScope = context.read<AuthProvider>().currentUser?.email;
+
     final existing = widget.task.iirReport;
     _report = existing != null
         ? IirReport.fromJson(existing.toJson())
@@ -59,6 +71,63 @@ class _IirScreenState extends State<IirScreen> {
     _rejectedController =
         TextEditingController(text: '${_report.rejectedQty}');
     _remarksController = TextEditingController(text: _report.remarks);
+
+    for (final c in [
+      _serialController,
+      _sampledController,
+      _acceptedController,
+      _rejectedController,
+      _remarksController,
+    ]) {
+      c.addListener(_markDirty);
+    }
+    _restoreIirDraft();
+  }
+
+  void _markDirty() {
+    if (!_hasUnsavedChanges && mounted) {
+      setState(() => _hasUnsavedChanges = true);
+    }
+  }
+
+  void _syncControllersIntoReport() {
+    _report.deviceSerialNumber = _serialController.text.trim();
+    _report.sampledQty = int.tryParse(_sampledController.text.trim()) ?? 1;
+    _report.acceptedQty = int.tryParse(_acceptedController.text.trim()) ?? 0;
+    _report.rejectedQty = int.tryParse(_rejectedController.text.trim()) ?? 0;
+    _report.remarks = _remarksController.text.trim();
+  }
+
+  Future<void> _restoreIirDraft() async {
+    final draft = await _storage.readIirDraft(
+      widget.task.id,
+      userScope: _userScope,
+    );
+    if (draft == null || !mounted) return;
+    final restored = IirReport.fromJson(draft);
+    setState(() {
+      _report = restored;
+      _serialController.text = restored.deviceSerialNumber;
+      _sampledController.text = '${restored.sampledQty}';
+      _acceptedController.text = '${restored.acceptedQty}';
+      _rejectedController.text = '${restored.rejectedQty}';
+      _remarksController.text = restored.remarks;
+      _hasUnsavedChanges = true;
+    });
+  }
+
+  Future<void> _saveDraftLocally({String message = 'Saved locally'}) async {
+    _syncControllersIntoReport();
+    await _storage.saveIirDraft(
+      widget.task.id,
+      _report.toJson(),
+      userScope: _userScope,
+    );
+    if (!mounted) return;
+    setState(() => _savedLocallyVisible = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   @override
@@ -127,11 +196,7 @@ class _IirScreenState extends State<IirScreen> {
       return;
     }
 
-    _report.deviceSerialNumber = _serialController.text.trim();
-    _report.sampledQty = int.tryParse(_sampledController.text.trim()) ?? 1;
-    _report.acceptedQty = int.tryParse(_acceptedController.text.trim()) ?? 0;
-    _report.rejectedQty = int.tryParse(_rejectedController.text.trim()) ?? 0;
-    _report.remarks = _remarksController.text.trim();
+    _syncControllersIntoReport();
 
     setState(() => _saving = true);
     try {
@@ -140,7 +205,14 @@ class _IirScreenState extends State<IirScreen> {
             report: _report,
             nextStatus: nextStatus,
           );
+      await _storage.clearIirDraft(widget.task.id, userScope: _userScope);
+      _hasUnsavedChanges = false;
+      _draftHandledOnPop = true;
       if (!mounted) return;
+      setState(() {
+        _savedLocallyVisible = false;
+        _submittedVisible = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -153,14 +225,18 @@ class _IirScreenState extends State<IirScreen> {
         ),
       );
       if (nextStatus != null) {
-        Navigator.of(context).pop();
+        final pause = MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 320);
+        if (pause > Duration.zero) {
+          await Future.delayed(pause);
+        }
+        if (mounted) Navigator.of(context).pop();
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save IIR: $e')),
-        );
-      }
+      await _saveDraftLocally(
+        message: 'Saved locally — submit when online ($e)',
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -169,16 +245,67 @@ class _IirScreenState extends State<IirScreen> {
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
-    final currentUser = context.watch<AuthProvider>().currentUser;
+    final currentUserName = context.select<AuthProvider, String?>(
+      (a) => a.currentUser?.name,
+    );
     final sampled = int.tryParse(_sampledController.text.trim()) ?? 0;
     final accepted = int.tryParse(_acceptedController.text.trim()) ?? 0;
     final rejected = int.tryParse(_rejectedController.text.trim()) ?? 0;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Inspection Report (${task.taskCode})'),
-      ),
-      body: Form(
+    return PopScope(
+      canPop: !_hasUnsavedChanges || _draftHandledOnPop || _saving,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _draftHandledOnPop) return;
+        _draftHandledOnPop = true;
+        final navigator = Navigator.of(context);
+        await _saveDraftLocally();
+        if (mounted) navigator.pop();
+      },
+      child: AnimatedAppBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            title: Text('Inspection Report (${task.taskCode})'),
+            actions: [
+              if (_submittedVisible)
+                const Padding(
+                  padding: EdgeInsets.only(right: 12),
+                  child: Center(child: AnimatedSubmittedBadge()),
+                )
+              else
+                AnimatedOpacity(
+                  opacity: _savedLocallyVisible ? 1.0 : 0.0,
+                  duration: AppMotion.resolve(context, AppMotion.normal),
+                  child: IgnorePointer(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            'Local draft',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          body: Form(
         key: _formKey,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -199,7 +326,13 @@ class _IirScreenState extends State<IirScreen> {
                           foregroundColor: AppTheme.textPrimary,
                         ),
                         StatusBadge.priority(task.priority),
-                        StatusBadge.taskStatus(task.status),
+                        Hero(
+                          tag: 'task-status-${task.id}',
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: StatusBadge.taskStatus(task.status),
+                          ),
+                        ),
                         StatusBadge(
                           label: task.subCategory.isNotEmpty
                               ? '${task.category} · ${task.subCategory}'
@@ -210,11 +343,17 @@ class _IirScreenState extends State<IirScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      task.title,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
+                    Hero(
+                      tag: 'task-title-${task.id}',
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: Text(
+                          task.title,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -222,7 +361,7 @@ class _IirScreenState extends State<IirScreen> {
                       items: [
                         (
                           'Inspector',
-                          task.assignedToName ?? currentUser?.name ?? '-'
+                          task.assignedToName ?? currentUserName ?? '-'
                         ),
                         ('Assigned By', task.assignedByName ?? '-'),
                         ('IIR Reference', task.reference),
@@ -285,6 +424,11 @@ class _IirScreenState extends State<IirScreen> {
               ),
             ],
             const SizedBox(height: 16),
+            _InspectionProgressCard(
+              savedCount: _report.parameters.where((p) => p.isSaved).length,
+              totalCount: _report.parameters.length,
+            ),
+            const SizedBox(height: 14),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -459,29 +603,37 @@ class _IirScreenState extends State<IirScreen> {
               spacing: 10,
               runSpacing: 10,
               children: [
-                OutlinedButton(
-                  onPressed: _saving ? null : () => _save(),
-                  child: const Text('Save Draft'),
-                ),
-                OutlinedButton(
-                  onPressed:
-                      _saving ? null : () => _save(nextStatus: 'Review'),
-                  child: const Text('Send to Review'),
-                ),
-                ElevatedButton.icon(
-                  onPressed:
-                      _saving ? null : () => _save(nextStatus: 'Complete'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.greenSuccess,
+                PressScale(
+                  child: OutlinedButton(
+                    onPressed: _saving ? null : () => _save(),
+                    child: const Text('Save Draft'),
                   ),
-                  icon: const Icon(Icons.check_circle_outline, size: 18),
-                  label: const Text('Complete IIR'),
+                ),
+                PressScale(
+                  child: OutlinedButton(
+                    onPressed:
+                        _saving ? null : () => _save(nextStatus: 'Review'),
+                    child: const Text('Send to Review'),
+                  ),
+                ),
+                PressScale(
+                  child: ElevatedButton.icon(
+                    onPressed:
+                        _saving ? null : () => _save(nextStatus: 'Complete'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.greenSuccess,
+                    ),
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    label: const Text('Complete IIR'),
+                  ),
                 ),
               ],
             ),
           ],
         ),
       ),
+    ),
+    ),
     );
   }
 }
@@ -542,8 +694,21 @@ class _ParameterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rowNum = (index + 1).toString().padLeft(2, '0');
-    return Card(
+    return AnimatedContainer(
+      duration: AppMotion.resolve(context, AppMotion.normal),
+      curve: Curves.easeOutCubic,
       margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: row.isSaved
+            ? const Color(0xFFF0FDF4)
+            : AppTheme.cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: row.isSaved
+              ? const Color(0xFF86EFAC)
+              : AppTheme.borderLight,
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -769,6 +934,70 @@ class _ParameterCard extends StatelessWidget {
                   ),
                 );
               }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectionProgressCard extends StatelessWidget {
+  const _InspectionProgressCard({
+    required this.savedCount,
+    required this.totalCount,
+  });
+
+  final int savedCount;
+  final int totalCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = totalCount > 0 ? (savedCount / totalCount).clamp(0.0, 1.0) : 0.0;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Inspection Progress',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$savedCount / $totalCount',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.indigoAccent,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: target),
+                duration: AppMotion.resolve(context, AppMotion.normal),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, _) => LinearProgressIndicator(
+                  value: value,
+                  minHeight: 8,
+                  backgroundColor: const Color(0xFFE2E8F0),
+                  color: value >= 1.0
+                      ? AppTheme.greenSuccess
+                      : AppTheme.indigoAccent,
+                ),
+              ),
             ),
           ],
         ),

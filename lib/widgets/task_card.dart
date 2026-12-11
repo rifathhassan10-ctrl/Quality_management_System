@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../models/role.dart';
 import '../models/task.dart';
+import 'motion_widgets.dart';
 import 'status_badge.dart';
 
 class TaskCard extends StatelessWidget {
@@ -44,7 +45,13 @@ class TaskCard extends StatelessWidget {
                   foregroundColor: AppTheme.indigoDark,
                 ),
                 StatusBadge.priority(task.priority),
-                StatusBadge.taskStatus(task.status),
+                Hero(
+                  tag: 'task-status-${task.id}',
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: StatusBadge.taskStatus(task.status),
+                  ),
+                ),
                 if (task.subCategory.isNotEmpty)
                   StatusBadge(
                     label: task.subCategory,
@@ -67,21 +74,27 @@ class TaskCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        task.title,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
+                      Hero(
+                        tag: 'task-title-${task.id}',
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Text(
+                            task.title,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.primaryText(context),
+                            ),
+                          ),
                         ),
                       ),
                       if (task.subtitle.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
                           task.subtitle,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
-                            color: AppTheme.textSecondary,
+                            color: AppTheme.secondaryText(context),
                           ),
                         ),
                       ],
@@ -122,13 +135,18 @@ class TaskCard extends StatelessWidget {
                 Expanded(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: progressValue,
-                      minHeight: 7,
-                      backgroundColor: const Color(0xFFE2E8F0),
-                      color: task.status == 'Complete'
-                          ? AppTheme.greenSuccess
-                          : AppTheme.indigoAccent,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0, end: progressValue),
+                      duration: AppMotion.resolve(context, AppMotion.normal),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, _) => LinearProgressIndicator(
+                        value: value,
+                        minHeight: 7,
+                        backgroundColor: const Color(0xFFE2E8F0),
+                        color: task.status == 'Complete'
+                            ? AppTheme.greenSuccess
+                            : AppTheme.indigoAccent,
+                      ),
                     ),
                   ),
                 ),
@@ -188,20 +206,22 @@ class TaskCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Flexible(
-                  child: ElevatedButton.icon(
-                    onPressed: onOpenIir,
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(0, 40),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
+                  child: PressScale(
+                    child: ElevatedButton.icon(
+                      onPressed: onOpenIir,
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                       ),
-                    ),
-                    icon: const Icon(Icons.arrow_forward, size: 16),
-                    label: const Text(
-                      'Complete IIR',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      icon: const Icon(Icons.arrow_forward, size: 16),
+                      label: const Text(
+                        'Complete IIR',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ),

@@ -11,24 +11,31 @@ class ApiException implements Exception {
     this.message, {
     this.statusCode,
     this.isNetworkError = false,
+    this.isUnauthorized = false,
   });
 
   final String message;
   final int? statusCode;
   final bool isNetworkError;
+  final bool isUnauthorized;
 
   @override
   String toString() => message;
 }
 
 /// Shared HTTP client targeting https://qualiflow-1cn0.onrender.com/api.
+/// Preserves existing endpoints, payloads, and JWT Bearer contract.
 class ApiClient {
-  ApiClient({http.Client? client, String? baseUrl})
-      : _client = client ?? http.Client(),
+  ApiClient({
+    http.Client? client,
+    String? baseUrl,
+    this.onUnauthorized,
+  })  : _client = client ?? http.Client(),
         baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
 
   final http.Client _client;
   final String baseUrl;
+  FutureOr<void> Function()? onUnauthorized;
   String? _token;
 
   void setToken(String? token) {
@@ -114,25 +121,69 @@ class ApiClient {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return decoded;
       }
-      final msg = decoded['message']?.toString() ??
-          decoded['error']?.toString() ??
-          'Request failed (${response.statusCode})';
-      throw ApiException(msg, statusCode: response.statusCode);
-    } on SocketException catch (e) {
+
+      if (response.statusCode == 401) {
+        final serverMsg = _extractServerMessage(decoded);
+        await onUnauthorized?.call();
+        throw ApiException(
+          serverMsg ?? 'Your session has expired. Please log in again.',
+          statusCode: 401,
+          isUnauthorized: true,
+        );
+      }
+
       throw ApiException(
-        'Cannot reach server: ${e.message}',
+        _mapHttpErrorMessage(response.statusCode, decoded),
+        statusCode: response.statusCode,
+      );
+    } on ApiException {
+      rethrow;
+    } on SocketException {
+      throw const ApiException(
+        'Unable to reach the server. Check your internet connection.',
         isNetworkError: true,
       );
     } on TimeoutException {
       throw const ApiException(
-        'Server request timed out',
+        'The server took too long to respond. Please try again.',
         isNetworkError: true,
       );
-    } on http.ClientException catch (e) {
-      throw ApiException(
-        'Network error: ${e.message}',
+    } on FormatException {
+      throw const ApiException(
+        'Received an unexpected response format from the server.',
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        'Network connection interrupted. Please try again.',
         isNetworkError: true,
       );
+    }
+  }
+
+  String? _extractServerMessage(Map<String, dynamic> decoded) {
+    final msg = decoded['message']?.toString().trim() ??
+        decoded['error']?.toString().trim();
+    if (msg != null && msg.isNotEmpty) return msg;
+    return null;
+  }
+
+  String _mapHttpErrorMessage(int statusCode, Map<String, dynamic> decoded) {
+    final serverMsg = _extractServerMessage(decoded);
+    if (serverMsg != null) return serverMsg;
+    switch (statusCode) {
+      case 400:
+        return 'Invalid request data. Please check your entries.';
+      case 403:
+        return 'You do not have permission to perform this action.';
+      case 404:
+        return 'The requested record was not found.';
+      case 409:
+        return 'A conflicting record already exists.';
+      default:
+        if (statusCode >= 500) {
+          return 'Server error ($statusCode). Please try again later.';
+        }
+        return 'Request failed ($statusCode).';
     }
   }
 

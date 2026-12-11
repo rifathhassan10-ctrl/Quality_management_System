@@ -5,9 +5,13 @@ import 'package:provider/provider.dart';
 import '../config/app_config.dart';
 import '../config/app_theme.dart';
 import '../config/validators.dart';
+import '../core/storage/local_storage_service.dart';
+import '../models/user.dart';
 import '../state/auth_provider.dart';
 import '../state/task_provider.dart';
 import '../state/user_provider.dart';
+import '../widgets/animated_app_background.dart';
+import '../widgets/motion_widgets.dart';
 import 'barcode_scanner_screen.dart';
 
 /// 3-Step Create Inspection Task Wizard matching the Qualiflow web modal:
@@ -21,8 +25,11 @@ class CreateTaskWizardScreen extends StatefulWidget {
 
 class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
   int _step = 0; // 0: Category, 1: Sub-category, 2: Task Form
+  int _stepDirection = 1; // 1 = forward, -1 = back
   String _selectedCategory = 'Device Inspection';
   String _selectedSubCategory = 'Intermediate QC';
+  bool _savedLocallyVisible = false;
+  bool _submittedVisible = false;
 
   final _formKey = GlobalKey<FormState>();
   final _titleController = TextEditingController();
@@ -41,16 +48,126 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
   String _dueDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
   String _priority = 'Medium';
   bool _submitting = false;
+  bool _hasUnsavedChanges = false;
+  bool _draftHandledOnPop = false;
+  late final LocalStorageService _storage;
+  String? _userScope;
 
   @override
   void initState() {
     super.initState();
+    _storage = context.read<LocalStorageService>();
+    final auth = context.read<AuthProvider>();
+    final currentUser = auth.currentUser;
+    final allowedCats = auth.permissions.allowedCreateCategories;
+    if (allowedCats.isNotEmpty && !allowedCats.contains(_selectedCategory)) {
+      _selectedCategory = allowedCats.first;
+      final subs =
+          AppConfig.subCategoriesByCategory[_selectedCategory] ?? const [];
+      _selectedSubCategory = subs.isNotEmpty ? subs.first : '';
+    }
+    _userScope = currentUser?.email;
     final users = context.read<UserProvider>().users;
     if (users.isNotEmpty) {
       _assignedToId = users.first.id;
     } else {
-      _assignedToId = context.read<AuthProvider>().currentUser?.id;
+      _assignedToId = currentUser?.id;
     }
+    _attachChangeListeners();
+    _restoreDraft();
+  }
+
+  void _attachChangeListeners() {
+    for (final c in [
+      _titleController,
+      _deviceModelController,
+      _serialNumberController,
+      _firmwareController,
+      _testRigController,
+      _partNameController,
+      _vendorNameController,
+      _receivedQtyController,
+      _taskCodeController,
+      _notesController,
+    ]) {
+      c.addListener(_markDirty);
+    }
+  }
+
+  void _markDirty() {
+    if (!_hasUnsavedChanges && mounted) {
+      setState(() => _hasUnsavedChanges = true);
+    }
+  }
+
+  Map<String, dynamic> _buildDraftMap() {
+    return {
+      'step': _step,
+      'category': _selectedCategory,
+      'subCategory': _selectedSubCategory,
+      'title': _titleController.text,
+      'deviceModel': _deviceModelController.text,
+      'serialNumber': _serialNumberController.text,
+      'firmware': _firmwareController.text,
+      'testRig': _testRigController.text,
+      'partName': _partNameController.text,
+      'vendorName': _vendorNameController.text,
+      'receivedQty': _receivedQtyController.text,
+      'taskCode': _taskCodeController.text,
+      'notes': _notesController.text,
+      'deviceStage': _deviceStage,
+      'assignedToId': _assignedToId,
+      'dueDate': _dueDate,
+      'priority': _priority,
+    };
+  }
+
+  Future<void> _restoreDraft() async {
+    final draft = await _storage.readCreateTaskDraft(userScope: _userScope);
+    if (draft == null || !mounted) return;
+    setState(() {
+      _step = (draft['step'] as num?)?.toInt() ?? 0;
+      _selectedCategory =
+          draft['category']?.toString() ?? _selectedCategory;
+      _selectedSubCategory =
+          draft['subCategory']?.toString() ?? _selectedSubCategory;
+      _titleController.text = draft['title']?.toString() ?? '';
+      _deviceModelController.text = draft['deviceModel']?.toString() ?? '';
+      _serialNumberController.text = draft['serialNumber']?.toString() ?? '';
+      _firmwareController.text = draft['firmware']?.toString() ?? '';
+      _testRigController.text = draft['testRig']?.toString() ?? '';
+      _partNameController.text = draft['partName']?.toString() ?? '';
+      _vendorNameController.text = draft['vendorName']?.toString() ?? '';
+      _receivedQtyController.text =
+          draft['receivedQty']?.toString() ?? '100';
+      _taskCodeController.text = draft['taskCode']?.toString() ?? '';
+      _notesController.text = draft['notes']?.toString() ?? '';
+      _deviceStage = draft['deviceStage']?.toString() ?? _deviceStage;
+      _assignedToId = draft['assignedToId']?.toString() ?? _assignedToId;
+      _dueDate = draft['dueDate']?.toString() ?? _dueDate;
+      _priority = draft['priority']?.toString() ?? _priority;
+      _hasUnsavedChanges = true;
+    });
+  }
+
+  Future<void> _saveDraftLocally({String message = 'Saved locally'}) async {
+    await _storage.saveCreateTaskDraft(
+      _buildDraftMap(),
+      userScope: _userScope,
+    );
+    if (!mounted) return;
+    setState(() => _savedLocallyVisible = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _goToStep(int target) {
+    if (_step == target) return;
+    setState(() {
+      _stepDirection = target >= _step ? 1 : -1;
+      _step = target;
+    });
   }
 
   @override
@@ -144,13 +261,25 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
 
     try {
       await context.read<TaskProvider>().createTask(payload);
+      await _storage.clearCreateTaskDraft(userScope: _userScope);
+      _hasUnsavedChanges = false;
+      _draftHandledOnPop = true;
+      if (!mounted) return;
+      setState(() {
+        _savedLocallyVisible = false;
+        _submittedVisible = true;
+      });
+      final pause = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300);
+      if (pause > Duration.zero) {
+        await Future.delayed(pause);
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to create task: $e')),
-        );
-      }
+      await _saveDraftLocally(
+        message: 'Saved locally — submit when online ($e)',
+      );
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -158,50 +287,135 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Create Inspection Task'),
-      ),
-      body: Column(
-        children: [
-          _WizardStepper(currentStep: _step),
-          const Divider(height: 1),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: switch (_step) {
-                0 => _buildCategoryStep(),
-                1 => _buildSubCategoryStep(),
-                _ => _buildFormStep(),
-              },
-            ),
+    return PopScope(
+      canPop: !_hasUnsavedChanges || _draftHandledOnPop || _submitting,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _draftHandledOnPop) return;
+        _draftHandledOnPop = true;
+        final navigator = Navigator.of(context);
+        await _saveDraftLocally();
+        if (mounted) navigator.pop();
+      },
+      child: AnimatedAppBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            title: const Text('Create Inspection Task'),
+            actions: [
+              if (_submittedVisible)
+                const Padding(
+                  padding: EdgeInsets.only(right: 12),
+                  child: Center(child: AnimatedSubmittedBadge()),
+                )
+              else
+                AnimatedOpacity(
+                  opacity: _savedLocallyVisible ? 1.0 : 0.0,
+                  duration: AppMotion.resolve(context, AppMotion.normal),
+                  child: IgnorePointer(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Text(
+                            'Local draft',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-        ],
+          body: Column(
+            children: [
+              _WizardStepper(currentStep: _step),
+              const Divider(height: 1),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: AppMotion.resolve(context, AppMotion.normal),
+                  transitionBuilder: (child, animation) {
+                    if (MediaQuery.disableAnimationsOf(context)) {
+                      return child;
+                    }
+                    final isIncoming = child.key == ValueKey(_step);
+                    final offset = isIncoming
+                        ? Offset(0.08 * _stepDirection, 0)
+                        : Offset(-0.08 * _stepDirection, 0);
+                    return FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: offset,
+                          end: Offset.zero,
+                        ).animate(
+                          CurvedAnimation(
+                            parent: animation,
+                            curve: Curves.easeOutCubic,
+                          ),
+                        ),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: SingleChildScrollView(
+                    key: ValueKey(_step),
+                    padding: const EdgeInsets.all(16),
+                    child: switch (_step) {
+                      0 => _buildCategoryStep(),
+                      1 => _buildSubCategoryStep(),
+                      _ => _buildFormStep(),
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildCategoryStep() {
-    const categories = [
+    final allowedCats = context.select<AuthProvider, List<String>>(
+      (a) => a.permissions.allowedCreateCategories,
+    );
+    const allCategories = [
       (
         key: 'Inward Inspection',
-        title: 'Inward Inspection',
+        title: 'Inward Inspection (IIR)',
         desc: 'Incoming raw material, lot sampling & CoA checks',
         icon: Icons.inventory_2_outlined,
       ),
       (
         key: 'Device Inspection',
-        title: 'Device Inspection',
+        title: 'Device Inspection (FIR)',
         desc: 'Device assembly verification, functional & safety QC',
         icon: Icons.memory_outlined,
       ),
       (
         key: 'Vendor-line Inspection',
-        title: 'Vendor - line QC',
+        title: 'Vendor - line QC (VIR)',
         desc: 'Supplier production line & pre-dispatch inspection',
         icon: Icons.factory_outlined,
       ),
     ];
+    final categories = allCategories
+        .where((c) => allowedCats.isEmpty || allowedCats.contains(c.key))
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -238,6 +452,7 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
                 setState(() {
                   _selectedCategory = cat.key;
                   _selectedSubCategory = subs.isNotEmpty ? subs.first : '';
+                  _stepDirection = 1;
                   _step = 1;
                 });
               },
@@ -270,7 +485,7 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
             TextButton(
-              onPressed: () => setState(() => _step = 0),
+              onPressed: () => _goToStep(0),
               child: const Text('Switch Category'),
             ),
           ],
@@ -303,6 +518,7 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
                   } else if (sub == 'Final QC') {
                     _deviceStage = 'Final Functional QC';
                   }
+                  _stepDirection = 1;
                   _step = 2;
                 });
               },
@@ -310,7 +526,7 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
           ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: () => setState(() => _step = 0),
+          onPressed: () => _goToStep(0),
           icon: const Icon(Icons.arrow_back),
           label: const Text('Back'),
         ),
@@ -320,8 +536,9 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
 
   Widget _buildFormStep() {
     final isDevice = _selectedCategory == 'Device Inspection';
-    final users = context.watch<UserProvider>().users;
-    final currentUser = context.watch<AuthProvider>().currentUser;
+    final users = context.select<UserProvider, List<AppUser>>((u) => u.users);
+    final currentUser =
+        context.select<AuthProvider, AppUser?>((a) => a.currentUser);
     final assigneeOptions = users.isNotEmpty
         ? users
         : [if (currentUser != null) currentUser];
@@ -495,34 +712,35 @@ class _CreateTaskWizardScreenState extends State<CreateTaskWizardScreen> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed:
-                      _submitting ? null : () => setState(() => _step = 1),
+                  onPressed: _submitting ? null : () => _goToStep(1),
                   child: const Text('Back'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 flex: 2,
-                child: ElevatedButton(
-                  onPressed: _submitting ? null : _submit,
-                  child: _submitting
-                      ? const SizedBox(
-                          height: 18,
-                          width: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
+                child: PressScale(
+                  child: ElevatedButton(
+                    onPressed: _submitting ? null : _submit,
+                    child: _submitting
+                        ? const SizedBox(
+                            height: 18,
+                            width: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              isDevice
+                                  ? 'Create Device Inspection Task'
+                                  : 'Create Inspection Task',
+                              maxLines: 1,
+                            ),
                           ),
-                        )
-                      : FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            isDevice
-                                ? 'Create Device Inspection Task'
-                                : 'Create Inspection Task',
-                            maxLines: 1,
-                          ),
-                        ),
+                  ),
                 ),
               ),
             ],

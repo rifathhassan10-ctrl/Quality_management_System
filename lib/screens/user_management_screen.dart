@@ -9,19 +9,41 @@ import '../state/user_provider.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/user_form_dialog.dart';
 
-class UserManagementScreen extends StatelessWidget {
+class UserManagementScreen extends StatefulWidget {
   const UserManagementScreen({super.key});
 
   @override
+  State<UserManagementScreen> createState() => _UserManagementScreenState();
+}
+
+class _UserManagementScreenState extends State<UserManagementScreen> {
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final userProvider = context.watch<UserProvider>();
-    final auth = context.watch<AuthProvider>();
-    final currentUserId = auth.currentUser?.id;
-    final canManage = auth.permissions.canManageUsers;
-    final users = userProvider.filteredUsers;
+    final currentUserId =
+        context.select<AuthProvider, String?>((a) => a.currentUser?.id);
+    final canManage = context
+        .select<AuthProvider, bool>((a) => a.permissions.canManageUsers);
+    final isLoading =
+        context.select<UserProvider, bool>((u) => u.isLoading);
+    final roleFilter =
+        context.select<UserProvider, String>((u) => u.roleFilter);
+    final users = context.select<UserProvider, List<AppUser>>(
+      (u) => u.filteredUsers,
+    );
+
+    final showLoading = isLoading && users.isEmpty;
+    final itemCount = 1 + (showLoading ? 1 : users.length);
 
     return Scaffold(
-      backgroundColor: AppTheme.pageBg,
+      backgroundColor: Colors.transparent,
       floatingActionButton: canManage
           ? FloatingActionButton.extended(
               backgroundColor: AppTheme.amberAccent,
@@ -37,67 +59,88 @@ class UserManagementScreen extends StatelessWidget {
             )
           : null,
       body: RefreshIndicator(
-        onRefresh: userProvider.loadUsers,
-        child: ListView(
+        onRefresh: () => context.read<UserProvider>().loadUsers(),
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-          children: [
-            const Text(
-              'Home > Permissions & Accounts > User Management',
-              style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'User Management',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+          itemCount: itemCount,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Home > Permissions & Accounts > User Management',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                   ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              onChanged: userProvider.setSearchQuery,
-              decoration: const InputDecoration(
-                hintText: 'Search User',
-                prefixIcon: Icon(Icons.search),
-              ),
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: userProvider.roleFilter,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Filter by role'),
-              items: [
-                'All Roles',
-                ...QmsRole.values.map((r) => r.label),
-              ]
-                  .map((r) => DropdownMenuItem(value: r, child: Text(r)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) userProvider.setRoleFilter(v);
-              },
-            ),
-            const SizedBox(height: 14),
-            if (userProvider.isLoading && users.isEmpty)
-              const Padding(
+                  const SizedBox(height: 6),
+                  Text(
+                    'User Management',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _searchController,
+                    onChanged: (q) =>
+                        context.read<UserProvider>().setSearchQueryDebounced(q),
+                    decoration: const InputDecoration(
+                      hintText: 'Search User',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: roleFilter,
+                    isExpanded: true,
+                    decoration:
+                        const InputDecoration(labelText: 'Filter by role'),
+                    items: [
+                      'All Roles',
+                      ...QmsRole.values.map((r) => r.label),
+                    ]
+                        .map((r) => DropdownMenuItem(value: r, child: Text(r)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        context.read<UserProvider>().setRoleFilter(v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                ],
+              );
+            }
+
+            if (showLoading) {
+              return const Padding(
                 padding: EdgeInsets.symmetric(vertical: 48),
                 child: Center(child: CircularProgressIndicator()),
-              )
-            else
-              for (final user in users)
-                _UserCard(
-                  user: user,
-                  isYou: user.id == currentUserId,
-                  canManage: canManage,
-                  onEdit: () {
-                    showDialog<void>(
-                      context: context,
-                      builder: (_) => UserFormDialog(existingUser: user),
-                    );
-                  },
-                  onRoleChange: (role) =>
-                      userProvider.modifyRole(user.id, role),
-                  onRemove: () => _confirmRemove(context, userProvider, user),
-                ),
-          ],
+              );
+            }
+
+            final user = users[index - 1];
+            return _UserCard(
+              key: ValueKey(user.id),
+              user: user,
+              isYou: user.id == currentUserId,
+              canManage: canManage,
+              onEdit: () {
+                showDialog<void>(
+                  context: context,
+                  builder: (_) => UserFormDialog(existingUser: user),
+                );
+              },
+              onRoleChange: (role) =>
+                  context.read<UserProvider>().modifyRole(user.id, role),
+              onRemove: () => _confirmRemove(
+                context,
+                context.read<UserProvider>(),
+                user,
+              ),
+            );
+          },
         ),
       ),
     );
@@ -136,6 +179,7 @@ class UserManagementScreen extends StatelessWidget {
 
 class _UserCard extends StatelessWidget {
   const _UserCard({
+    super.key,
     required this.user,
     required this.isYou,
     required this.canManage,

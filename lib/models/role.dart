@@ -1,8 +1,9 @@
-/// Exact User Roles and RBAC Authorities from `/users/roles` on Qualiflow QMS.
+/// Exact User Roles and RBAC Authorities from Qualiflow QMS (`/api/rbac`).
 enum QmsRole {
   administration('Administration'),
   qcManager('QC Manager'),
   qcEngineer('QC Engineer'),
+  qcEngineerVendorLine('QC Engineer Vendor Line'),
   qcInspector('QC Inspector');
 
   const QmsRole(this.label);
@@ -29,6 +30,19 @@ class RolePermissions {
     required this.canUpdateTasks,
     required this.canDeleteTasks,
     required this.allowedStatuses,
+    required this.allowedCreateCategories,
+    required this.canViewIirRegister,
+    required this.canViewFirRegister,
+    required this.canViewVirRegister,
+    required this.canViewDispatchRegister,
+    required this.canViewDir,
+    required this.canWorkNcrs,
+    required this.canViewApprovals,
+    required this.canApprove,
+    required this.canViewTraceability,
+    required this.canAccessComplaints,
+    required this.canViewRbac,
+    required this.canManageRbac,
     required this.taskManagerSummary,
     required this.userManagementSummary,
     required this.loginMethodsSummary,
@@ -42,6 +56,19 @@ class RolePermissions {
   final bool canUpdateTasks;
   final bool canDeleteTasks;
   final List<String> allowedStatuses;
+  final List<String> allowedCreateCategories;
+  final bool canViewIirRegister;
+  final bool canViewFirRegister;
+  final bool canViewVirRegister;
+  final bool canViewDispatchRegister;
+  final bool canViewDir;
+  final bool canWorkNcrs;
+  final bool canViewApprovals;
+  final bool canApprove;
+  final bool canViewTraceability;
+  final bool canAccessComplaints;
+  final bool canViewRbac;
+  final bool canManageRbac;
   final String taskManagerSummary;
   final String userManagementSummary;
   final String loginMethodsSummary;
@@ -52,6 +79,10 @@ class RolePermissions {
     'Review',
     'Complete',
   ];
+
+  static const String catIir = 'Inward Inspection';
+  static const String catFir = 'Device Inspection';
+  static const String catVir = 'Vendor-line Inspection';
 
   static RolePermissions forRole(QmsRole role) {
     switch (role) {
@@ -65,8 +96,21 @@ class RolePermissions {
           canUpdateTasks: true,
           canDeleteTasks: true,
           allowedStatuses: _allStatuses,
+          allowedCreateCategories: [catIir, catFir, catVir],
+          canViewIirRegister: true,
+          canViewFirRegister: true,
+          canViewVirRegister: true,
+          canViewDispatchRegister: true,
+          canViewDir: true,
+          canWorkNcrs: true,
+          canViewApprovals: true,
+          canApprove: true,
+          canViewTraceability: true,
+          canAccessComplaints: true,
+          canViewRbac: true,
+          canManageRbac: true,
           taskManagerSummary:
-              'View, Create, Edit & Delete Before Acceptance (Assigner), Advance & Complete IIR',
+              'View, Create (IIR, VIR, FIR), Edit & Delete Before Acceptance, Advance & Complete IIR',
           userManagementSummary:
               'View, Add User, Edit User, Modify Roles, Remove User',
           loginMethodsSummary: 'Email/Password + Google OAuth',
@@ -81,8 +125,21 @@ class RolePermissions {
           canUpdateTasks: true,
           canDeleteTasks: true,
           allowedStatuses: _allStatuses,
+          allowedCreateCategories: [catIir, catFir, catVir],
+          canViewIirRegister: true,
+          canViewFirRegister: true,
+          canViewVirRegister: true,
+          canViewDispatchRegister: true,
+          canViewDir: true,
+          canWorkNcrs: true,
+          canViewApprovals: true,
+          canApprove: true,
+          canViewTraceability: true,
+          canAccessComplaints: true,
+          canViewRbac: false,
+          canManageRbac: false,
           taskManagerSummary:
-              'View, Create, Edit & Delete Before Acceptance (Assigner), Advance & Complete IIR',
+              'View, Create (IIR, VIR, FIR), Edit & Delete Before Acceptance, Advance & Complete IIR',
           userManagementSummary: 'No Access',
           loginMethodsSummary: 'Email/Password + Google OAuth',
         );
@@ -96,8 +153,49 @@ class RolePermissions {
           canUpdateTasks: true,
           canDeleteTasks: true,
           allowedStatuses: _allStatuses,
+          allowedCreateCategories: [catIir, catFir],
+          canViewIirRegister: true,
+          canViewFirRegister: true,
+          canViewVirRegister: false,
+          canViewDispatchRegister: false,
+          canViewDir: true,
+          canWorkNcrs: true,
+          canViewApprovals: true,
+          canApprove: true,
+          canViewTraceability: false,
+          canAccessComplaints: true,
+          canViewRbac: false,
+          canManageRbac: false,
           taskManagerSummary:
-              'View, Create, Edit & Delete Before Acceptance (Assigner), Advance & Complete IIR',
+              'View, Create (IIR & FIR only), Edit & Delete Before Acceptance, Advance & Complete IIR',
+          userManagementSummary: 'No Access',
+          loginMethodsSummary: 'Email/Password + Google OAuth',
+        );
+      case QmsRole.qcEngineerVendorLine:
+        return const RolePermissions(
+          role: QmsRole.qcEngineerVendorLine,
+          canViewUsers: false,
+          canManageUsers: false,
+          canViewTasks: true,
+          canCreateTasks: true,
+          canUpdateTasks: true,
+          canDeleteTasks: true,
+          allowedStatuses: _allStatuses,
+          allowedCreateCategories: [catVir],
+          canViewIirRegister: false,
+          canViewFirRegister: false,
+          canViewVirRegister: true,
+          canViewDispatchRegister: true,
+          canViewDir: true,
+          canWorkNcrs: true,
+          canViewApprovals: false,
+          canApprove: false,
+          canViewTraceability: false,
+          canAccessComplaints: true,
+          canViewRbac: false,
+          canManageRbac: false,
+          taskManagerSummary:
+              'View, Create (VIR only), Edit & Delete Before Acceptance, Advance & Complete IIR',
           userManagementSummary: 'No Access',
           loginMethodsSummary: 'Email/Password + Google OAuth',
         );
@@ -110,9 +208,21 @@ class RolePermissions {
           canCreateTasks: false,
           canUpdateTasks: true,
           canDeleteTasks: false,
-          allowedStatuses: ['In Progress', 'Review', 'Complete'],
-          taskManagerSummary:
-              'View, Accept Assigned Tasks & Complete IIR',
+          allowedStatuses: _allStatuses,
+          allowedCreateCategories: [],
+          canViewIirRegister: true,
+          canViewFirRegister: true,
+          canViewVirRegister: false,
+          canViewDispatchRegister: false,
+          canViewDir: true,
+          canWorkNcrs: false,
+          canViewApprovals: false,
+          canApprove: false,
+          canViewTraceability: false,
+          canAccessComplaints: false,
+          canViewRbac: false,
+          canManageRbac: false,
+          taskManagerSummary: 'View, Accept Assigned Tasks & Complete IIR',
           userManagementSummary: 'No Access',
           loginMethodsSummary: 'Email/Password + Google OAuth',
         );

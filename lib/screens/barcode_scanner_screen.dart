@@ -87,6 +87,40 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
               children: [
                 MobileScanner(
                   controller: _controller,
+                  errorBuilder: (context, error, _) {
+                    final message = switch (error.errorCode) {
+                      MobileScannerErrorCode.permissionDenied =>
+                        'Camera permission denied. Enable camera access in settings or enter ${widget.fieldLabel} manually below.',
+                      MobileScannerErrorCode.unsupported =>
+                        'Camera scanning is not supported on this device. Enter ${widget.fieldLabel} manually below.',
+                      _ =>
+                        'Unable to start camera (${error.errorCode.name}). Enter ${widget.fieldLabel} manually below.',
+                    };
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.videocam_off_outlined,
+                              color: Colors.white70,
+                              size: 44,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              message,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                   onDetect: (capture) {
                     for (final barcode in capture.barcodes) {
                       final val = barcode.rawValue;

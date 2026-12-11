@@ -1,5 +1,12 @@
 import 'iir_report.dart';
 
+/// Client-side synchronization state (never serialized into backend payloads).
+enum SyncState {
+  synced,
+  savedLocally,
+  syncFailed,
+}
+
 /// Inspection Task model matching MongoDB document from `/api/tasks`.
 class InspectionTask {
   const InspectionTask({
@@ -23,6 +30,9 @@ class InspectionTask {
     this.assignedToName,
     this.assignedById,
     this.assignedByName,
+    this.acceptedAt,
+    this.acceptedByName,
+    this.createdBy,
     this.dueDate,
     this.notes,
     this.progressCompleted = 0,
@@ -30,6 +40,7 @@ class InspectionTask {
     this.iirReport,
     this.createdAt,
     this.updatedAt,
+    this.syncState = SyncState.synced,
   });
 
   final String id;
@@ -57,6 +68,9 @@ class InspectionTask {
   final String? assignedToName;
   final String? assignedById;
   final String? assignedByName;
+  final DateTime? acceptedAt;
+  final String? acceptedByName;
+  final String? createdBy;
   final String? dueDate;
   final String? notes;
   final int progressCompleted;
@@ -64,6 +78,7 @@ class InspectionTask {
   final IirReport? iirReport;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final SyncState syncState;
 
   bool get isDeviceInspection => category == 'Device Inspection';
   bool get isIntermediateQc => subCategory == 'Intermediate QC';
@@ -136,6 +151,11 @@ class InspectionTask {
       assignedByName: assignedBy is Map
           ? assignedBy['name']?.toString()
           : (json['assignedByName'] ?? assignedBy)?.toString(),
+      acceptedAt: json['acceptedAt'] != null
+          ? DateTime.tryParse(json['acceptedAt'].toString())
+          : null,
+      acceptedByName: json['acceptedByName']?.toString(),
+      createdBy: json['createdBy']?.toString(),
       dueDate: json['dueDate']?.toString(),
       notes: (json['description'] ?? json['notes'])?.toString(),
       progressCompleted: (json['progressCompleted'] as num?)?.toInt() ?? 0,
@@ -174,11 +194,16 @@ class InspectionTask {
       if (assignedToName != null) 'assignedToName': assignedToName,
       if (assignedById != null) 'assignedBy': assignedById,
       if (assignedByName != null) 'assignedByName': assignedByName,
+      if (acceptedAt != null) 'acceptedAt': acceptedAt!.toIso8601String(),
+      if (acceptedByName != null) 'acceptedByName': acceptedByName,
+      if (createdBy != null) 'createdBy': createdBy,
       if (dueDate != null) 'dueDate': dueDate,
       if (notes != null) 'notes': notes,
       'progressCompleted': progressCompleted,
       'progressTotal': progressTotal,
       if (iirReport != null) 'iirReport': iirReport!.toJson(),
+      if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+      if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
     };
   }
 
@@ -187,9 +212,14 @@ class InspectionTask {
     String? serialNumber,
     String? assignedToId,
     String? assignedToName,
+    DateTime? acceptedAt,
+    String? acceptedByName,
+    String? createdBy,
     int? progressCompleted,
     int? progressTotal,
     IirReport? iirReport,
+    DateTime? updatedAt,
+    SyncState? syncState,
   }) {
     return InspectionTask(
       id: id,
@@ -212,13 +242,17 @@ class InspectionTask {
       assignedToName: assignedToName ?? this.assignedToName,
       assignedById: assignedById,
       assignedByName: assignedByName,
+      acceptedAt: acceptedAt ?? this.acceptedAt,
+      acceptedByName: acceptedByName ?? this.acceptedByName,
+      createdBy: createdBy ?? this.createdBy,
       dueDate: dueDate,
       notes: notes,
       progressCompleted: progressCompleted ?? this.progressCompleted,
       progressTotal: progressTotal ?? this.progressTotal,
       iirReport: iirReport ?? this.iirReport,
       createdAt: createdAt,
-      updatedAt: DateTime.now(),
+      updatedAt: updatedAt ?? this.updatedAt,
+      syncState: syncState ?? this.syncState,
     );
   }
 }

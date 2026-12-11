@@ -70,23 +70,23 @@ class _LoginScreenState extends State<LoginScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         const Center(
-                          child: QualiflowLogo(fontSize: 22),
+                          child: QualiflowLogo(fontSize: 24),
                         ),
                         const SizedBox(height: 22),
                         Text(
-                          'Log in to Qualiflow',
+                          'Welcome back',
                           textAlign: TextAlign.center,
                           style: Theme.of(context)
                               .textTheme
                               .headlineSmall
                               ?.copyWith(
                                 fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary,
+                                color: AppTheme.navyPrimary,
                               ),
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Please log in to access your account.',
+                          'Sign in to access your Quality Control workspace.',
                           textAlign: TextAlign.center,
                           style:
                               Theme.of(context).textTheme.bodyMedium?.copyWith(
